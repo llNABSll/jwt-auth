@@ -2,10 +2,13 @@ import os
 import time
 import httpx
 import traceback
-from jose import jwt
+import json
+import jwt
+from jwt.algorithms import RSAAlgorithm
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 from prometheus_client import Counter, Histogram, generate_latest, CONTENT_TYPE_LATEST
+
 # =========================
 # Config & variables globales
 # =========================
@@ -47,11 +50,17 @@ def verify_jwt(token: str):
 
     if not key:
         raise ValueError(f"Unknown kid {kid}")
+    public_key = RSAAlgorithm.from_jwk(json.dumps(key))
+
+    alg = key.get("alg", "RS256")
+    algs = [alg]
+    if "RS256" not in algs:
+        algs.append("RS256")
 
     claims = jwt.decode(
         token,
-        key,
-        algorithms=[key.get("alg", "RS256"), "RS256"],
+        key=public_key,
+        algorithms=algs,
         issuer=ISSUER,
         audience=EXPECTED_AUD if EXPECTED_AUD else None,
         options={"verify_aud": EXPECTED_AUD is not None},
@@ -115,7 +124,6 @@ REQUEST_LATENCY = Histogram(
     ["method", "path"]
 )
 
-
 @app.middleware("http")
 async def metrics_middleware(request: Request, call_next):
     start = time.time()
@@ -125,11 +133,9 @@ async def metrics_middleware(request: Request, call_next):
     REQUEST_LATENCY.labels(request.method, request.url.path).observe(duration)
     return response
 
-
 @app.get("/metrics")
 def metrics():
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
-
 
 @app.get("/health")
 def health():
